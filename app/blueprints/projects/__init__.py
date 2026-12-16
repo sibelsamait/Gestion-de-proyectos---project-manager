@@ -1,121 +1,132 @@
-"""Dashboard y autorización por proyecto."""
+"""Portafolio y detalle de proyectos."""
 
 from collections.abc import Callable
 from functools import wraps
 from typing import Any
 
-from flask import Blueprint, abort, redirect, render_template, session, url_for
-from flask_login import current_user, login_required
+from flask import (
+    Blueprint,
+    abort,
+    g,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from sqlalchemy import select
 
-from ...models import (
-    ChangeRequest,
-    KpiDefinition,
-    Milestone,
-    Project,
-    ProjectMembership,
-    Resource,
-    Task,
-    TaskDependency,
+from ...extensions import db
+from ...models import ROLE_RANK, Project, ProjectMember
+from ...services.project_overview import (
+    portfolio_rows,
+    project_overview,
+    resolve_money_context,
+)
+
+DETAIL_TABS = (
+    "resumen", "preinversion", "alcance", "tareas", "hitos", "recursos", "riesgos", "kpi", "cambios", "usuarios",
 )
 
 projects_bp = Blueprint("projects", __name__)
 
 
-def project_access_required(view: Callable[..., Any]) -> Callable[..., Any]:
-    """Restringe una vista a administradores o miembros del proyecto."""
+def role_in_project(project_id: str) -> str | None:
+    """Rol del usuario actual en el proyecto según la lista de usuarios, o None."""
+    return db.session.scalar(
+        select(ProjectMember.role).where(
+            ProjectMember.project_id == project_id,
+            ProjectMember.email == g.user.email,
+        )
+    )
+
+
+def load_project(view: Callable[..., Any]) -> Callable[..., Any]:
+    """Carga el proyecto de la URL; solo pasan los correos incluidos en su lista de usuarios."""
 
     @wraps(view)
-    @login_required
     def wrapped(project_id: str, *args: Any, **kwargs: Any) -> Any:
-        project = db_session_get_project(project_id)
+        project = db.session.get(Project, project_id)
         if project is None:
             abort(404)
-        if not current_user.is_admin:
-            membership = ProjectMembership.query.filter_by(
-                project_id=project_id, user_id=current_user.id
-            ).first()
-            if membership is None:
-                abort(403)
-        session["active_project_id"] = project_id
+        role = role_in_project(project.id)
+        if role is None:
+            abort(403)
+        g.project = project
+        g.project_role = role
         return view(project, *args, **kwargs)
 
     return wrapped
 
 
-def db_session_get_project(project_id: str) -> Project | None:
-    """Obtiene el proyecto por ORM, sin interpolar SQL."""
-    return Project.query.filter_by(id=project_id).first()
+def has_role(minimum: str) -> bool:
+    """Indica si el rol del usuario en el proyecto cargado alcanza el mínimo pedido."""
+    role = g.get("project_role")
+    return role is not None and ROLE_RANK[role] >= ROLE_RANK[minimum]
+
+
+def require_role(minimum: str) -> None:
+    """Responde 403 si el rol del usuario no alcanza el mínimo."""
+    if not has_role(minimum):
+        abort(403)
+
+
+def display_money() -> tuple[dict, bool]:
+    """Contexto monetario de la sesión con degradación a CLP sin tasas."""
+    return resolve_money_context(session.get("currency", "CLP"), db.session)
 
 
 @projects_bp.get("/")
 def index() -> str:
-    """Página pública de entrada."""
-    if current_user.is_authenticated:
-        return redirect(url_for("projects.dashboard"))
-    return redirect(url_for("auth.login"))
+    """Entrada de la aplicación."""
+    return redirect(url_for("projects.dashboard"))
 
 
 @projects_bp.get("/dashboard")
-@login_required
 def dashboard() -> str:
-    """Lista únicamente proyectos autorizados."""
-    if current_user.is_admin:
-        projects = Project.query.order_by(Project.name).all()
-    else:
-        projects = (
-            Project.query.join(ProjectMembership)
-            .filter(ProjectMembership.user_id == current_user.id)
-            .order_by(Project.name)
-            .all()
-        )
-    return render_template("projects/dashboard.html", projects=projects)
+    """Lista los proyectos donde el correo del usuario figura en la lista de usuarios."""
+    memberships = dict(
+        db.session.execute(
+            select(ProjectMember.project_id, ProjectMember.role).where(ProjectMember.email == g.user.email)
+        ).all()
+    )
+    projects = db.session.scalars(
+        select(Project).where(Project.id.in_(list(memberships))).order_by(Project.name)
+    ).all() if memberships else []
+    money, fallback = display_money()
+    rows = portfolio_rows(db.session, projects, money)
+    status_filter = request.args.get("estado", "")
+    for row in rows:
+        row["role"] = memberships[row["project"].id]
+    visible = [row for row in rows if not status_filter or row["project"].status == status_filter]
+    totals = {
+        "projects": len(rows),
+        "active": sum(1 for row in rows if row["project"].status == "en_ejecucion"),
+        "overdue": sum(row["tasks_overdue"] for row in rows),
+        "budget": sum((row["budget"] for row in rows), 0),
+    }
+    return render_template(
+        "projects/dashboard.html",
+        rows=visible,
+        totals=totals,
+        status_filter=status_filter,
+        money=money,
+        currency_fallback=fallback,
+    )
 
 
 @projects_bp.get("/projects/<string:project_id>")
-@project_access_required
+@load_project
 def detail(project: Project) -> str:
-    """Selecciona el proyecto activo tras comprobar autorización."""
-    counts = {
-        "tasks": Task.query.filter_by(project_id=project.id).count(),
-        "dependencies": (
-            TaskDependency.query.join(Task, Task.id == TaskDependency.predecessor_id)
-            .filter(Task.project_id == project.id)
-            .count()
-        ),
-        "resources": Resource.query.filter_by(project_id=project.id).count(),
-        "milestones": Milestone.query.filter_by(project_id=project.id).count(),
-        "kpis": KpiDefinition.query.filter_by(project_id=project.id).count(),
-        "changes": ChangeRequest.query.filter_by(project_id=project.id).count(),
-    }
-    definitions = (
-        ("Datos del proyecto", bool(project.name and project.code), "edit", "Define o revisa los datos básicos."),
-        ("Actividades", counts["tasks"] > 0, "task", "Crea la primera actividad."),
-        ("Relaciones entre actividades", counts["dependencies"] > 0, "tracking", "Agrega una dependencia entre actividades."),
-        ("Recursos y costos", counts["resources"] > 0, "resource", "Registra al menos un recurso."),
-        ("Hitos", counts["milestones"] > 0, "milestone", "Registra un hito comprometido."),
-        ("Indicadores", counts["kpis"] > 0, "tracking", "Crea o revisa los indicadores."),
-        ("Cambios", counts["changes"] > 0, "changes", "Registra una solicitud de cambio."),
-        ("Tableros", True, "tracking", "Consulta los resultados del proyecto."),
-        ("Informe PDF", True, "pdf", "Descarga el resumen del proyecto."),
-    )
-    guided_steps = []
-    previous_complete = True
-    for name, complete, target, help_text in definitions:
-        status = "completo" if complete else ("pendiente" if previous_complete else "bloqueado")
-        if not complete:
-            previous_complete = False
-        guided_steps.append(
-            {
-                "name": name,
-                "status": status,
-                "target": target,
-                "help": help_text,
-                "complete": complete,
-            }
-        )
+    """Vista de gestión del proyecto, organizada por pestañas."""
+    tab = request.args.get("vista", "resumen")
+    if tab not in DETAIL_TABS:
+        tab = "resumen"
+    money, fallback = display_money()
     return render_template(
         "projects/detail.html",
         project=project,
-        guided_steps=guided_steps,
-        counts=counts,
+        overview=project_overview(db.session, project, money),
+        tab=tab,
+        currency_fallback=fallback,
     )

@@ -1,38 +1,51 @@
 {% extends "base.html" %}
 {% block title %}Gestión del cambio — {{ project.name }}{% endblock %}
+{% block breadcrumbs %}
+  <a href="{{ url_for('projects.dashboard') }}">Proyectos</a>{{ ui.icon("chevron", 14) }}
+  <a href="{{ url_for('projects.detail', project_id=project.id) }}">{{ project.name }}</a>{{ ui.icon("chevron", 14) }}
+  <span>Cambios</span>
+{% endblock %}
 {% block content %}
-<div class="section-heading"><div><p class="eyebrow">Tablero 2 · Transformación</p><h1>Gestión del cambio</h1><p>{{ project.code }} · {{ project.name }}. Sigue decisiones, riesgos, adopción y efectividad sin mezclarlos con la ejecución diaria.</p></div><a class="button-link" href="{{ url_for('management.create_change', project_id=project.id) }}"><i class="bi bi-plus-lg" aria-hidden="true"></i> Registrar solicitud</a></div>
-<div class="toolbar" role="search">
-  <label for="change-search">Buscar solicitud<input id="change-search" type="search" placeholder="Identificador o descripción"></label>
-  <label for="change-status-filter">Estado<select id="change-status-filter"><option>Todos</option></select></label>
+<header class="page-header">
+  <div>
+    <div class="eyebrow"><span class="mono">{{ project.code }}</span>{{ ui.badge("project_status", project.status) }}</div>
+    <h1>Tablero de gestión del cambio</h1>
+    <p class="lede">Distribución de solicitudes, costos, atrasos y riesgos críticos de {{ project.name }}.</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-secondary" href="{{ url_for('projects.detail', project_id=project.id, vista='cambios') }}">{{ ui.icon("change") }} Ver solicitudes</a>
+  </div>
+</header>
+
+<section aria-labelledby="change-summary-title">
+  <h2 id="change-summary-title" class="sr-only">Resumen</h2>
+  <div id="change-summary" aria-live="polite" data-project-id="{{ project.id }}"><p class="loading card">Cargando datos…</p></div>
+</section>
+
+<div class="grid-2 grid-even">
+  <section class="card" aria-labelledby="change-status-title">
+    <div class="card-header"><h2 id="change-status-title">Distribución por estado</h2></div>
+    <div class="table-wrap">
+      <table id="change-status-table" class="data">
+        <caption class="sr-only">Solicitudes por estado</caption>
+        <thead><tr><th>Estado</th><th class="num">Cantidad</th></tr></thead><tbody></tbody>
+      </table>
+    </div>
+  </section>
+  <section class="card" aria-labelledby="change-risk-title">
+    <div class="card-header"><h2 id="change-risk-title">Distribución por riesgo</h2></div>
+    <div class="table-wrap">
+      <table id="change-risk-table" class="data">
+        <caption class="sr-only">Solicitudes por nivel de riesgo</caption>
+        <thead><tr><th>Riesgo</th><th class="num">Cantidad</th></tr></thead><tbody></tbody>
+      </table>
+    </div>
+  </section>
 </div>
-<div class="table-wrap"><table id="change-list-table">
-  <caption>Solicitudes registradas</caption>
-  <thead><tr><th>Identificador</th><th>Estado</th><th>Etapa</th><th>Prioridad</th><th>Acción</th></tr></thead>
-  <tbody></tbody>
-</table></div>
-<section class="panel" aria-labelledby="change-summary-title">
-  <h2 id="change-summary-title">Resumen</h2>
-  <div id="change-summary" aria-live="polite" data-project-id="{{ project.id }}">Cargando datos…</div>
-</section>
-<section class="panel" aria-labelledby="change-status-title">
-  <h2 id="change-status-title">Distribución por estado</h2>
-  <table id="change-status-table">
-    <caption>Solicitudes por estado</caption>
-    <thead><tr><th>Estado</th><th>Cantidad</th></tr></thead><tbody></tbody>
-  </table>
-</section>
-<section class="panel" aria-labelledby="change-stage-title">
-  <h2 id="change-stage-title">Avance por etapa</h2>
-  <table id="change-stage-table"><caption>Tabla alternativa de etapas</caption><thead><tr><th>Etapa</th><th>Cantidad</th></tr></thead><tbody></tbody></table>
-</section>
-<section class="panel" aria-labelledby="change-metrics-title">
-  <h2 id="change-metrics-title">Implementación y resultados</h2>
-  <table id="change-metrics-table"><caption>Tabla alternativa de tiempos, acciones, efectividad y adopción</caption><thead><tr><th>Indicador</th><th>Resultado</th></tr></thead><tbody></tbody></table>
-</section>
-<section class="panel" aria-labelledby="change-alerts-title">
-  <h2 id="change-alerts-title">Alertas</h2>
-  <table id="change-alerts-table"><caption>Tabla alternativa de alertas</caption><thead><tr><th>Tipo</th><th>Cambios o KPI</th></tr></thead><tbody></tbody></table>
+
+<section class="card" aria-labelledby="change-stage-title">
+  <div class="card-header"><div><h2 id="change-stage-title">Solicitudes por etapa</h2><p>Flujo de gestión del cambio.</p></div></div>
+  <div class="card-body" id="change-stages"></div>
 </section>
 <script type="module" src="{{ url_for('static', filename='js/dashboard2.js') }}"></script>
 {% endblock %}
