@@ -51,8 +51,10 @@ La CI ejecuta estas comprobaciones en cada push y pull request.
 
 ## Despliegue Vercel + Neon
 
-La entrada WSGI es [api/index.py](./api/index.py) y
-[vercel.json](./vercel.json) reescribe todas las rutas hacia esa función.
+La entrada WSGI es [main.py](./main.py): Vercel detecta Flask y envía cada
+request a ese `app` con su ruta original, así que [vercel.json](./vercel.json)
+no usa rewrites (solo define el cron). [api/index.py](./api/index.py) se
+mantiene para uso local. La versión de Python está fijada en `.python-version`.
 Vercel detecta `requirements.txt` automáticamente. Los estáticos se sirven
 desde Flask mediante `static_folder`; no se necesita Node ni un build step.
 
