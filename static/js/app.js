@@ -1,54 +1,78 @@
-/** Utilidad única de formato monetario para valores ya convertidos por backend. */
+/** Utilidades compartidas de la interfaz. */
+
+/** Formato monetario único para valores ya convertidos por el backend. */
 export function formatMoney(value, currency = 'CLP') {
   const decimals = currency === 'CLP' ? 0 : 2;
   const number = Number(value || 0);
   const formatted = new Intl.NumberFormat('es-CL', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals
-  }).format(number);
-  return currency === 'USD' ? `US$ ${formatted}` : currency === 'UF' ? `UF ${formatted}` : `$${formatted}`;
+  }).format(Math.abs(number));
+  const sign = number < 0 ? '-' : '';
+  return sign + (currency === 'USD' ? `US$ ${formatted}` : currency === 'UF' ? `UF ${formatted}` : `$${formatted}`);
+}
+
+export function formatNumber(value, decimals = 0) {
+  return new Intl.NumberFormat('es-CL', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals
+  }).format(Number(value || 0));
+}
+
+/** Convierte AAAA-MM-DD a DD-MM-AAAA sin pasar por zonas horarias. */
+export function formatDate(iso) {
+  if (!iso) return '—';
+  const [year, month, day] = iso.slice(0, 10).split('-');
+  return `${day}-${month}-${year}`;
 }
 
 export function selectedCurrency() {
   return document.querySelector('#currency-selector')?.value || 'CLP';
 }
 
-function setupPasswordToggles() {
-  document.querySelectorAll('[data-password-toggle]').forEach((toggle) => {
-    const input = document.getElementById(toggle.dataset.passwordToggle);
-    if (!input) return;
-    toggle.addEventListener('click', () => {
-      const visible = input.type === 'text';
-      input.type = visible ? 'password' : 'text';
-      toggle.setAttribute('aria-pressed', String(!visible));
-      toggle.setAttribute('aria-label', visible ? 'Mostrar contraseña' : 'Ocultar contraseña');
-      toggle.querySelector('i')?.classList.toggle('bi-eye', visible);
-      toggle.querySelector('i')?.classList.toggle('bi-eye-slash', !visible);
-    });
-  });
+export const escapeText = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
+}[char]));
+
+/** Crea un elemento con clase y texto, evitando innerHTML con datos del servidor. */
+export function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
 }
 
-function setupPasswordStrength() {
-  const input = document.querySelector('[data-password-strength]');
-  const meter = document.querySelector('[data-strength-meter] span');
-  const help = document.querySelector('[data-strength-help]');
-  if (!input || !meter) return;
-  input.addEventListener('input', () => {
-    const value = input.value;
-    const score = [value.length >= 12, /[A-Z]/.test(value), /[a-z]/.test(value), /\d/.test(value), /[^A-Za-z0-9]/.test(value)].filter(Boolean).length;
-    meter.style.width = `${Math.min(score * 20, 100)}%`;
-    meter.style.background = score < 3 ? 'var(--danger)' : score < 5 ? '#d99a00' : 'var(--success)';
-    if (help) help.textContent = score < 3 ? 'Usa al menos 12 caracteres y combina letras, números y símbolos.' : score < 5 ? 'Contraseña aceptable. Agrega una combinación más para mejorarla.' : 'Contraseña fuerte.';
+/** POST que devuelve { ok, data } con el JSON de la respuesta. */
+export async function postJson(url, body, { form = false } = {}) {
+  const headers = { Accept: 'application/json' };
+  if (!form) headers['Content-Type'] = 'application/json';
+  const response = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: form ? body : JSON.stringify(body),
+    credentials: 'same-origin'
   });
+  let data = {};
+  try { data = await response.json(); } catch { data = {}; }
+  if (!response.ok && !data.error) {
+    data.error = 'No fue posible completar la operación.';
+  }
+  return { ok: response.ok, data };
 }
 
-function setupConfirmations() {
-  document.addEventListener('submit', (event) => {
-    const message = event.target.dataset.confirm;
-    if (message && !window.confirm(message)) event.preventDefault();
-  });
+export function setFeedback(node, message, tone) {
+  if (!node) return;
+  node.textContent = message;
+  node.classList.remove('is-error', 'is-success');
+  if (tone) node.classList.add(`is-${tone}`);
 }
 
-setupPasswordToggles();
-setupPasswordStrength();
-setupConfirmations();
+document.querySelectorAll('select[data-autosubmit]').forEach((select) => {
+  select.addEventListener('change', () => select.form?.requestSubmit());
+});
+
+document.querySelectorAll('form[data-confirm]').forEach((form) => {
+  form.addEventListener('submit', (event) => {
+    if (!window.confirm(form.dataset.confirm)) event.preventDefault();
+  });
+});

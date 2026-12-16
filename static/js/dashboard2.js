@@ -1,4 +1,32 @@
-import { formatMoney, selectedCurrency } from './app.js';
+import { el, formatMoney, selectedCurrency } from './app.js';
+
+const STATUS = { pending: 'Pendiente', approved: 'Aprobado', rejected: 'Rechazado' };
+const RISK = { bajo: 'Bajo', medio: 'Medio', alto: 'Alto', critico: 'Crítico' };
+
+function stat(label, value, sub, alert = false) {
+  const wrap = el('div', `stat${alert ? ' is-alert' : ''}`);
+  wrap.append(el('dt', 'stat-label', label), el('dd', 'stat-value num', value));
+  if (sub) wrap.append(el('dd', 'stat-sub', sub));
+  return wrap;
+}
+
+function fillTable(selector, entries, labels) {
+  const body = document.querySelector(`${selector} tbody`);
+  body.replaceChildren();
+  if (!entries.length) {
+    const row = el('tr');
+    const cell = el('td', 'muted', 'Sin solicitudes registradas.');
+    cell.colSpan = 2;
+    row.append(cell);
+    body.append(row);
+    return;
+  }
+  entries.forEach(([key, count]) => {
+    const row = el('tr');
+    row.append(el('td', '', labels[key] || key), el('td', 'num', String(count)));
+    body.append(row);
+  });
+}
 
 /** Carga el tablero de cambios con tablas accesibles. */
 async function loadChanges(projectId) {
@@ -10,82 +38,36 @@ async function loadChanges(projectId) {
   const data = await response.json();
   const summary = document.querySelector('#change-summary');
   summary.replaceChildren();
-  [
-    `Total: ${data.total}`,
-    `Costo estimado: ${formatMoney(data.estimated_cost, data.currency)}; costo real: ${formatMoney(data.actual_cost, data.currency)}`,
-    `Cambios atrasados: ${data.overdue.length}; riesgos críticos: ${data.critical_risks.length}`
-  ].forEach((text) => {
-    const paragraph = document.createElement('p');
-    paragraph.textContent = text;
-    summary.append(paragraph);
-  });
-  const changeBody = document.querySelector('#change-list-table tbody');
-  data.changes.forEach((change) => {
-    const row = document.createElement('tr');
-    [change.code, change.status, change.stage, change.priority].forEach((value) => {
-      const cell = document.createElement('td');
-      cell.textContent = value;
-      row.append(cell);
-    });
-    const actionCell = document.createElement('td');
-    const editLink = document.createElement('a');
-    editLink.href = `/api/projects/${encodeURIComponent(projectId)}/changes/${encodeURIComponent(change.id)}/edit`;
-    editLink.textContent = 'Editar';
-    actionCell.append(editLink);
-    row.append(actionCell);
-    changeBody.append(row);
-  });
-  const body = document.querySelector('#change-status-table tbody');
-  Object.entries(data.by_status).forEach(([status, count]) => {
-    const row = document.createElement('tr');
-    const statusCell = document.createElement('td');
-    statusCell.textContent = status;
-    const countCell = document.createElement('td');
-    countCell.textContent = String(count);
-    row.append(statusCell, countCell);
-    body.append(row);
-  });
-  const stageBody = document.querySelector('#change-stage-table tbody');
+  const stats = el('dl', 'stats');
+  const deviation = Number(data.actual_cost) - Number(data.estimated_cost);
+  stats.append(
+    stat('Solicitudes', String(data.total)),
+    stat('Costo estimado', formatMoney(data.estimated_cost, data.currency), `Real: ${formatMoney(data.actual_cost, data.currency)}`),
+    stat('Desviación de costo', formatMoney(deviation, data.currency), deviation > 0 ? 'Sobre lo estimado' : 'Dentro de lo estimado', deviation > 0),
+    stat('Atrasadas / riesgo crítico', `${data.overdue.length} / ${data.critical_risks.length}`,
+      data.critical_risks.length ? data.critical_risks.join(', ') : 'Sin riesgos críticos',
+      data.overdue.length > 0 || data.critical_risks.length > 0)
+  );
+  summary.append(stats);
+
+  fillTable('#change-status-table', Object.entries(data.by_status), STATUS);
+  fillTable('#change-risk-table', Object.entries(data.by_risk), RISK);
+
+  const stages = document.querySelector('#change-stages');
+  stages.replaceChildren();
+  const max = Math.max(1, ...Object.values(data.stage_completion));
   Object.entries(data.stage_completion).forEach(([stage, count]) => {
-    const row = document.createElement('tr');
-    const stageCell = document.createElement('td');
-    stageCell.textContent = stage;
-    const countCell = document.createElement('td');
-    countCell.textContent = String(count);
-    row.append(stageCell, countCell);
-    stageBody.append(row);
-  });
-  const metricBody = document.querySelector('#change-metrics-table tbody');
-  [
-    ['Tiempo promedio de implementación (días)', data.implementation.average_days],
-    ['Cambios completados', data.implementation.completed],
-    ['Efectividad (%)', data.effectiveness.percent],
-    ['Adopción (escala 1-5)', data.adoption.score],
-    ['Acciones correctivas registradas', data.corrective_actions.length],
-  ].forEach(([label, value]) => {
-    const row = document.createElement('tr');
-    const labelCell = document.createElement('td');
-    labelCell.textContent = label;
-    const valueCell = document.createElement('td');
-    valueCell.textContent = String(value);
-    row.append(labelCell, valueCell);
-    metricBody.append(row);
-  });
-  const alertBody = document.querySelector('#change-alerts-table tbody');
-  [
-    ['Cambios atrasados', data.alerts.overdue],
-    ['Riesgos críticos', data.alerts.critical_risks],
-    ['Metas KPI incumplidas', data.alerts.unmet_kpis],
-  ].forEach(([label, values]) => {
-    const row = document.createElement('tr');
-    const labelCell = document.createElement('td');
-    labelCell.textContent = label;
-    const valueCell = document.createElement('td');
-    valueCell.textContent = values.join(', ') || 'Ninguno';
-    row.append(labelCell, valueCell);
-    alertBody.append(row);
+    const row = el('div', 'bar-row');
+    const bar = document.createElement('progress');
+    bar.className = 'progress';
+    bar.max = max;
+    bar.value = count;
+    bar.setAttribute('aria-label', `${stage}: ${count}`);
+    row.append(el('span', '', stage), bar, el('span', 'num', String(count)));
+    stages.append(row);
   });
 }
+
 const changeSummary = document.querySelector('#change-summary');
 const projectId = changeSummary?.dataset.projectId;
 if (projectId) loadChanges(projectId).catch((error) => {

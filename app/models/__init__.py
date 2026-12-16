@@ -6,13 +6,20 @@ from .management import (
     ChangeApplication,
     ChangeBaseline,
     ChangeRequest,
-    ChangeStageHistory,
-    KpiAlert,
     KpiDefinition,
     KpiMeasurement,
-    milestone_kpis,
 )
-from .project import Project, ProjectMembership
+from .planning import (
+    RISK_RESPONSES,
+    RISK_STATUSES,
+    SCOPE_CATEGORIES,
+    STUDY_TYPES,
+    CashFlow,
+    PreinvestmentStudy,
+    Risk,
+    ScopeItem,
+)
+from .project import PROJECT_ROLES, ROLE_RANK, Project, ProjectMember
 from .user import User
 from .work import (
     Milestone,
@@ -21,28 +28,33 @@ from .work import (
     Task,
     TaskDependency,
     TaskResourceAssignment,
-    milestone_tasks,
 )
 
 __all__ = [
+    "PROJECT_ROLES",
+    "RISK_RESPONSES",
+    "RISK_STATUSES",
+    "ROLE_RANK",
+    "SCOPE_CATEGORIES",
+    "STUDY_TYPES",
     "AuditLog",
+    "CashFlow",
     "ChangeApplication",
     "ChangeBaseline",
     "ChangeRequest",
-    "ChangeStageHistory",
     "ExchangeRate",
-    "KpiAlert",
     "KpiDefinition",
     "KpiMeasurement",
     "Milestone",
     "NonWorkingDay",
+    "PreinvestmentStudy",
     "Project",
-    "ProjectMembership",
+    "ProjectMember",
     "Resource",
+    "Risk",
+    "ScopeItem",
     "Task",
     "TaskDependency",
     "TaskResourceAssignment",
     "User",
-    "milestone_kpis",
-    "milestone_tasks",
 ]

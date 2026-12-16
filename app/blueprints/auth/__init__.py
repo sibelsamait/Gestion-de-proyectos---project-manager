@@ -1,70 +1,106 @@
-"""Autenticación y registro."""
+"""Registro e inicio de sesión simple contra los usuarios de la base de datos."""
 
 from datetime import UTC, datetime
 
-from flask import Blueprint, flash, redirect, render_template, url_for
-from flask_login import current_user, login_user, logout_user
+from flask import (
+    Blueprint,
+    flash,
+    g,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from sqlalchemy import select
 
-from ...extensions import db, limiter
+from ... import validation as v
+from ...extensions import db
 from ...models import User
-from ...services.audit import record_audit
-from .forms import LoginForm, RegistrationForm
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 
+# Rutas accesibles sin sesión: login, registro, archivos estáticos y el cron de tasas.
+PUBLIC_ENDPOINTS = {"auth.login", "auth.register", "static", "currency.refresh_rates_endpoint"}
 
-@auth_bp.route("/register", methods=["GET", "POST"])
-@limiter.limit("5 per minute")
-def register() -> str:
-    """Registra una cuenta con consentimiento explícito."""
-    if current_user.is_authenticated:
-        return redirect(url_for("projects.dashboard"))
-    form = RegistrationForm()
-    if form.validate_on_submit():
-        email = User.normalize_email(form.email.data)
-        if db.session.scalar(select(User).where(User.email == email)):
-            form.email.errors.append("Ese email ya está registrado.")
-        else:
-            user = User(
-                name=form.name.data.strip(),
-                email=email,
-                terms_accepted_at=datetime.now(UTC),
-            )
-            user.set_password(form.password.data)
-            db.session.add(user)
-            db.session.flush()
-            record_audit("user.registered", "user", user.id)
-            db.session.commit()
-            flash("Cuenta creada. Ya puedes iniciar sesión.", "success")
-            return redirect(url_for("auth.login"))
-    return render_template("auth/register.html", form=form)
+
+@auth_bp.before_app_request
+def require_login():
+    """Carga el usuario de la sesión y redirige al login si no hay uno."""
+    user_id = session.get("user_id")
+    g.user = db.session.get(User, user_id) if user_id else None
+    if g.user is not None and not g.user.is_active:
+        session.pop("user_id", None)
+        g.user = None
+    if g.user is None and request.endpoint not in PUBLIC_ENDPOINTS:
+        if request.path.startswith("/api/"):
+            return {"error": "Inicie sesión para continuar."}, 401
+        return redirect(url_for("auth.login", next=request.path))
+    return None
 
 
 @auth_bp.route("/login", methods=["GET", "POST"])
-@limiter.limit("10 per minute")
-def login() -> str:
-    """Autentica con mensajes genéricos para no revelar cuentas."""
-    if current_user.is_authenticated:
+def login():
+    """Acceso concedido si el correo existe y la contraseña coincide con el texto guardado."""
+    if g.user is not None:
         return redirect(url_for("projects.dashboard"))
-    form = LoginForm()
-    if form.validate_on_submit():
-        email = User.normalize_email(form.email.data)
-        user = db.session.scalar(select(User).where(User.email == email))
-        if user and user.is_active and user.check_password(form.password.data):
-            login_user(user, remember=False, duration=None)
-            record_audit("user.login", "user", user.id)
+    email = ""
+    if request.method == "POST":
+        email = request.form.get("email", "").strip()
+        password = request.form.get("password", "")
+        user = db.session.scalar(select(User).where(User.email == User.normalize_email(email)))
+        if user is not None and user.is_active and user.password_matches(password):
+            session.clear()
+            session["user_id"] = user.id
+            target = request.args.get("next", "")
+            # Solo rutas internas, para no redirigir a otro sitio.
+            if not target.startswith("/") or target.startswith("//"):
+                target = url_for("projects.dashboard")
+            return redirect(target)
+        flash("Correo o contraseña incorrectos.", "error")
+    return render_template("auth/login.html", email=email)
+
+
+@auth_bp.route("/register", methods=["GET", "POST"])
+def register():
+    """Crea una cuenta con correo, nombre, empresa y contraseña repetida, e inicia sesión."""
+    if g.user is not None:
+        return redirect(url_for("projects.dashboard"))
+    if request.method == "POST":
+        try:
+            address = v.email("email", "El correo")
+            name = v.text("name", "El nombre", User.name, required=True)
+            company = v.text("company", "La empresa", User.company, required=True)
+            password = request.form.get("password", "")
+            if not password:
+                raise ValueError("La contraseña es obligatoria.")
+            if len(password) > 255:
+                raise ValueError("La contraseña supera el máximo de 255 caracteres.")
+            if password != request.form.get("password_confirmation", ""):
+                raise ValueError("Las contraseñas no coinciden.")
+            if db.session.scalar(select(User).where(User.email == address)):
+                raise ValueError("Ese correo ya está registrado. Inicie sesión.")
+            user = User(
+                email=address,
+                name=name,
+                company=company,
+                password=password,
+                terms_accepted_at=datetime.now(UTC),
+            )
+            db.session.add(user)
             db.session.commit()
+            session.clear()
+            session["user_id"] = user.id
+            flash("Cuenta creada. Aquí verá los proyectos en que su correo fue agregado.", "success")
             return redirect(url_for("projects.dashboard"))
-        flash("Credenciales inválidas.", "error")
-    return render_template("auth/login.html", form=form)
+        except ValueError as error:
+            db.session.rollback()
+            flash(str(error), "error")
+    return render_template("auth/register.html")
 
 
 @auth_bp.post("/logout")
-def logout() -> str:
-    """Cierra la sesión actual."""
-    if current_user.is_authenticated:
-        record_audit("user.logout", "user", current_user.id)
-        db.session.commit()
-    logout_user()
+def logout():
+    """Cierra la sesión."""
+    session.clear()
     return redirect(url_for("auth.login"))
